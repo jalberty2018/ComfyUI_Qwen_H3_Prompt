@@ -286,6 +286,7 @@ REF_FIELDS = (
     "overall_soundscape:",
     "non_diegetic_music:",
 )
+REF_HEADER_RE = re.compile(r"^[ \t]*(" + "|".join(REF_FIELDS) + ")", re.MULTILINE)
 TIMESTAMP_RE = re.compile(r"\bAt\s+(\d{2}):(\d{2})\.(\d{3})\b")
 MULTISHOT_SEPARATOR_RE = re.compile(r"(?m)^---$")
 INTERACTIVE_OUTPUT_PATTERNS = (
@@ -727,6 +728,11 @@ def output_issues(
         )
 
     fields = REF_FIELDS if mode == "ref2va" else BASE_FIELDS
+    if mode == "ref2va":
+        headers = REF_HEADER_RE.findall(stripped)
+        for field in fields:
+            if headers.count(field) > 1:
+                issues.append(f"Combine the repeated {field} sections into one, preserving distinct details")
     positions = [stripped.find(field) for field in fields]
     missing = [field for field, position in zip(fields, positions, strict=True) if position < 0]
     if missing:
@@ -773,7 +779,7 @@ def output_issues(
     return issues
 
 
-def normalize_model_output(text: str) -> str:
+def normalize_model_output(text: str, mode: str | None = None) -> str:
     """Remove harmless transport formatting without rewriting model content."""
     stripped = text.lstrip("\ufeff").strip()
     fenced = re.fullmatch(
@@ -782,7 +788,20 @@ def normalize_model_output(text: str) -> str:
         flags=re.DOTALL,
     )
     if fenced:
-        return fenced.group("body").strip()
+        stripped = fenced.group("body").strip()
+    if mode == "ref2va":
+        headers = list(REF_HEADER_RE.finditer(stripped))
+        if headers:
+            parts = [stripped[:headers[0].start()]]
+            seen = set()
+            for index, header in enumerate(headers):
+                end = headers[index + 1].start() if index + 1 < len(headers) else len(stripped)
+                section = stripped[header.start():end]
+                key = (header.group(1), stripped[header.end():end].strip())
+                if key not in seen:
+                    parts.append(section)
+                    seen.add(key)
+            stripped = "".join(parts).rstrip()
     return stripped
 
 

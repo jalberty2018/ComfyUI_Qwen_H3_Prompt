@@ -637,10 +637,10 @@ class QwenH3Prompt(io.ComfyNode):
                     time.perf_counter() - stage_started,
                 )
 
-                normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result))
+                normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
                 if normalized_result != result:
                     LOGGER.info(
-                        "[Qwen H3] Removed harmless surrounding whitespace or Markdown fence"
+                        "[Qwen H3] Normalized H3 output"
                     )
                 result = normalized_result
                 LOGGER.info("[Qwen H3] Validating final H3 output")
@@ -697,10 +697,10 @@ class QwenH3Prompt(io.ComfyNode):
                         _usage_summary(repair_usage),
                         time.perf_counter() - stage_started,
                     )
-                    normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result))
+                    normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
                     if normalized_result != result:
                         LOGGER.info(
-                            "[Qwen H3] Removed harmless surrounding whitespace or Markdown fence from repaired output"
+                            "[Qwen H3] Normalized H3 output from repaired output"
                         )
                     result = normalized_result
                     if is_multishot:
