@@ -375,7 +375,12 @@ class QwenH3Prompt(io.ComfyNode):
                 ),
                 io.Combo.Input(
                     "mtp", options=["auto", "on", "off"], default="auto",
-                    tooltip="llama.cpp MTP speculative decoding. Auto tries MTP and falls back if startup fails; on requires a compatible runtime and GGUF with MTP weights. Changing this restarts the local server.",
+                    tooltip="llama.cpp MTP speculative decoding. Auto tries MTP and falls back if startup fails; on requires a compatible runtime and matching MTP weights. Changing this restarts the local server.",
+                ),
+                io.Combo.Input(
+                    "mtp_model", options=["embedded", *gguf_options(MODEL_DIR, False, mtp=True)],
+                    default="embedded", optional=True,
+                    tooltip="Select a matching mtp-*.gguf draft head or use weights embedded in the main model. Ignored when MTP is off.",
                 ),
                 io.Autogrow.Input(
                     "reference_images",
@@ -433,6 +438,7 @@ class QwenH3Prompt(io.ComfyNode):
         reference_videos=None,
         sampling_mode=None,
         mtp="auto",
+        mtp_model="embedded",
     ) -> io.NodeOutput:
         total_started = time.perf_counter()
         content = None
@@ -465,6 +471,7 @@ class QwenH3Prompt(io.ComfyNode):
             complete_silence = explicitly_requests_silence(prompt)
             model = _resolve_model(llm_model)
             projector = _resolve_model(vision_model)
+            draft = _resolve_model(mtp_model) if mtp != "off" and mtp_model != "embedded" else None
             settings = _sampling_settings(think_mode, sampling_mode)
             LOGGER.info(
                 "[Qwen H3] Sampling configuration selected | mode=%s | temperature=%.2f | top_p=%.2f | top_k=%d | min_p=%.2f | presence_penalty=%.2f | repetition_penalty=%.2f",
@@ -502,7 +509,7 @@ class QwenH3Prompt(io.ComfyNode):
                     model.name,
                     projector.name,
                 )
-                server, loaded_new = SERVER_MANAGER.acquire(model, projector, mtp=mtp)
+                server, loaded_new = SERVER_MANAGER.acquire(model, projector, mtp=mtp, draft=draft)
                 LOGGER.info(
                     "[Qwen H3] Model loading complete | %s | platform=%s | backend=%s | port=%d | elapsed %.2f s",
                     "new model loaded" if loaded_new else "resident model reused",

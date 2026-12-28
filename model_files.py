@@ -20,7 +20,7 @@ def _is_usable_gguf(path: Path, root: Path) -> bool:
     )
 
 
-def gguf_options(model_root: Path, projector: bool) -> list[str]:
+def gguf_options(model_root: Path, projector: bool, *, mtp: bool = False) -> list[str]:
     root = model_root.resolve()
     if not root.is_dir():
         return []
@@ -28,6 +28,13 @@ def gguf_options(model_root: Path, projector: bool) -> list[str]:
     for path in root.rglob("*.gguf"):
         resolved = path.resolve()
         if not _is_usable_gguf(resolved, root):
+            continue
+        filename = path.name.lower()
+        if filename.startswith("mtp-"):
+            if mtp:
+                options.add(path.relative_to(root).as_posix())
+            continue
+        if mtp or filename.startswith("imatrix-"):
             continue
         is_projector = "mmproj" in path.name.lower()
         if is_projector == projector:

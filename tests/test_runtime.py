@@ -106,14 +106,16 @@ class MtpTests(unittest.TestCase):
             executable.touch()
             spec = runtime.RuntimeSpec(executable, (), "linux", "test", "auto", False, 1536, "auto")
             for mode in ("auto", "on", "off"):
-                server = runtime.LlamaServer(Path("m"), Path("p"), runtime_spec=spec, mtp=mode)
+                server = runtime.LlamaServer(Path("m"), Path("p"), runtime_spec=spec, mtp=mode, draft=Path("mtp-test.gguf"))
                 with patch.object(runtime.subprocess, "Popen") as process, patch.object(server, "_request"):
                     process.return_value.poll.return_value = None
                     try:
                         server.start()
                         args = process.call_args.args[0]
                         self.assertEqual("--spec-type" in args, mode != "off")
+                        self.assertEqual("--spec-draft-model" in args, mode != "off")
                         if mode != "off":
+                            self.assertEqual(args[args.index("--spec-draft-model") + 1], "mtp-test.gguf")
                             self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
                     finally:
                         server.stop()

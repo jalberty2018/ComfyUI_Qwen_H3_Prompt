@@ -172,9 +172,11 @@ class LlamaServer:
         context_size: int = 32768,
         runtime_spec: RuntimeSpec | None = None,
         mtp: str = "off",
+        draft: Path | None = None,
     ):
         if mtp not in ("auto", "on", "off"):
             raise ValueError("mtp must be auto, on, or off")
+        self.draft = draft
         self.mtp = mtp
         self.model = model
         self.mmproj = mmproj
@@ -271,6 +273,8 @@ class LlamaServer:
         ]
         if self.mtp != "off":
             arguments.extend(["--spec-type", "draft-mtp"])
+            if self.draft is not None:
+                arguments.extend(["--spec-draft-model", str(self.draft)])
         if self.runtime_spec.fit:
             arguments.extend(
                 [
@@ -387,12 +391,14 @@ class LlamaServerManager:
     def __init__(self):
         self._lock = threading.RLock()
         self._server: LlamaServer | None = None
-        self._key: tuple[Path, Path, int, Path, str, str, str] | None = None
+        self._key: tuple[Path, Path, int, Path, str, str, str, Path | None] | None = None
 
     def acquire(
-        self, model: Path, mmproj: Path, context_size: int = 32768, mtp: str = "off"
+        self, model: Path, mmproj: Path, context_size: int = 32768, mtp: str = "off",
+        draft: Path | None = None,
     ) -> tuple[LlamaServer, bool]:
         runtime_spec = load_runtime_spec()
+        draft = draft.resolve() if draft is not None and mtp != "off" else None
         key = (
             model.resolve(),
             mmproj.resolve(),
@@ -401,13 +407,14 @@ class LlamaServerManager:
             runtime_spec.platform_name,
             runtime_spec.backend,
             mtp,
+            draft,
         )
         with self._lock:
             if self._server is not None and self._key == key and self._server.is_running:
                 return self._server, False
 
             self.release()
-            server = LlamaServer(model, mmproj, context_size, runtime_spec, mtp=mtp)
+            server = LlamaServer(model, mmproj, context_size, runtime_spec, mtp=mtp, draft=draft)
             try:
                 server.start()
             except Exception as error:
