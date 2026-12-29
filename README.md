@@ -258,3 +258,11 @@ The runtime process uses the node directory as its working directory to avoid re
 The generation and automatic repair calls share the chosen sampling settings; routing remains greedy. API calls omitting sampling_mode retain the old thinking/instruct presets. Restart ComfyUI and refresh the browser after updating. A new node instance exposes the new inputs; check settings when loading older workflows.
 
 Backend reference: https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md
+
+## PrefixStream
+
+Connect the Clip Bin Picker **Tail Frame** output to **Tail Frame** on **Qwen H3 Prompt (PrefixStream)**.
+Enter the next action in the usual prompt box. Qwen can use the pose, camera and environment visible in
+the previous clip's final frame. The optional input is excluded from H3 mode selection and reference
+numbering. Connect any images MiniMax should explicitly reference through the regular reference inputs.
+Leave Tail Frame disconnected to run the original prompt workflow.

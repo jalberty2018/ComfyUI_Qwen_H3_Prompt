@@ -234,6 +234,31 @@ def _user_content(
     return content, ", ".join(assets) if assets else "none"
 
 
+def _tail_frame_context(frame):
+    if frame is None or frame.shape[0] == 0:
+        return []
+    _validate_reference_images([frame])
+    return [
+        text_content("Continuity context for the prompt writer only: inspect this image for the "
+                     "subject's appearance, pose, setting, lighting and camera position. Use those "
+                     "observations as the starting scene and apply the user's request. If this is a "
+                     "MiniMax H3 Clip Bin placeholder card, ignore it. Describe the scene directly. "
+                     "Never mention this image, its source, or assign it a reference label. "
+                     "Only separately numbered assets are references available to MiniMax."),
+        image_content(frame),
+    ]
+
+
+def _tail_reference_issues(text, picture_count):
+    scene = re.sub(r"<d>.*?</d>", "", text, flags=re.DOTALL)
+    if (re.search(r"\b(?:tail[-_ ]frame|PrefixStream|handover image)\b", scene, re.I)
+            or any(not 1 <= int(n) <= picture_count
+                   for n in re.findall(r"<Picture\s+(\d+)>", scene, re.I))):
+        return ["Describe the visible scene directly. Remove tail-frame mentions and picture labels "
+                "that do not belong to numbered reference images."]
+    return []
+
+
 class QwenH3Prompt(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -439,6 +464,7 @@ class QwenH3Prompt(io.ComfyNode):
         sampling_mode=None,
         mtp="auto",
         mtp_model="embedded",
+        tail_frame=None,
     ) -> io.NodeOutput:
         total_started = time.perf_counter()
         content = None
@@ -564,6 +590,8 @@ class QwenH3Prompt(io.ComfyNode):
                     video_details,
                     mode,
                 )
+                tail_context = _tail_frame_context(tail_frame)
+                content.extend(tail_context)
                 LOGGER.info(
                     "[Qwen H3] Multimodal input ready | mode=%s | assets=%s | elapsed %.2f s",
                     mode,
@@ -669,6 +697,8 @@ class QwenH3Prompt(io.ComfyNode):
                         "approval gate, option list, and next-step request. Omit unsupported optional elements "
                         "instead of asking about them. "
                     )
+                if tail_context:
+                    issues.extend(_tail_reference_issues(result, len(images)))
                 if issues:
                     LOGGER.warning(
                         "[Qwen H3] Detected %d output issue(s); starting automatic repair: %s",
@@ -714,6 +744,8 @@ class QwenH3Prompt(io.ComfyNode):
                             duration,
                             require_complete_silence=complete_silence,
                         )
+                    if tail_context:
+                        remaining.extend(_tail_reference_issues(result, len(images)))
                     if remaining:
                         raise RuntimeError(
                             "Qwen output still violates the final H3 output contract: "
@@ -761,9 +793,23 @@ class QwenH3Prompt(io.ComfyNode):
             raise
 
 
+class QwenH3PromptPrefixStream(QwenH3Prompt):
+    @classmethod
+    def define_schema(cls):
+        schema = super().define_schema()
+        schema.node_id = "QwenH3PromptPrefixStream"
+        schema.display_name = "Qwen H3 Prompt (PrefixStream)"
+        schema.description = "Use an optional previous clip tail frame as visual context for Qwen."
+        schema.inputs.append(io.Image.Input(
+            "tail_frame", display_name="Tail Frame", optional=True,
+            tooltip="Previous clip's final image. Qwen uses it to describe the next scene.",
+        ))
+        return schema
+
+
 class QwenH3PromptExtension(ComfyExtension):
     async def get_node_list(self):
-        return [QwenH3Prompt]
+        return [QwenH3Prompt, QwenH3PromptPrefixStream]
 
 
 async def comfy_entrypoint() -> QwenH3PromptExtension:
