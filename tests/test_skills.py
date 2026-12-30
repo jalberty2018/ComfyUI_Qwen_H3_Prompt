@@ -248,6 +248,16 @@ class MultishotSkillTests(unittest.TestCase):
 
 
 class ModelOutputNormalizationTests(unittest.TestCase):
+    def test_ref2va_removes_qwen_footer_and_preserves_multiline_music(self):
+        prompt = "\n\n".join(f"{field}\nContent." for field in skills.REF_FIELDS)
+        prompt += "\nThe guitar fades out."
+        for marker in ("---\n\n**Note on the output:**", "**Note on the output:**", "Notes:"):
+            with self.subTest(marker=marker):
+                result = skills.normalize_model_output(
+                    prompt + "\n\n" + marker + "\n* **Subject 1** combines Pictures 1–4.", "ref2va"
+                )
+                self.assertEqual(result, prompt)
+
     def test_unwraps_complete_markdown_fence(self):
         text = "```plaintext\r\nsubject_definitions: ID_A is stable.\r\nsummary: Done.\r\n```"
 

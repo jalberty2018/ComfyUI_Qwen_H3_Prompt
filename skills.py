@@ -287,6 +287,12 @@ REF_FIELDS = (
     "non_diegetic_music:",
 )
 REF_HEADER_RE = re.compile(r"^[ \t]*(" + "|".join(REF_FIELDS) + ")", re.MULTILINE)
+H3_FOOTER_RE = re.compile(
+    r"^[ \t]*(?:[-*_]{3,}[ \t]*\r?$|#{1,6}[ \t]+|"
+    r"(?:\*\*|__)?(?:notes?(?: on the output)?|explanation|output notes?)"
+    r"(?:\*\*|__)?[ \t]*:)",
+    re.MULTILINE | re.IGNORECASE,
+)
 TIMESTAMP_RE = re.compile(r"\bAt\s+(\d{2}):(\d{2})\.(\d{3})\b")
 MULTISHOT_SEPARATOR_RE = re.compile(r"(?m)^---$")
 INTERACTIVE_OUTPUT_PATTERNS = (
@@ -604,6 +610,8 @@ Never output an intake form, pre-production package, source summary, option list
 required-clarifications section, next steps, generation offer, or instructions such as "confirm", "go ahead", or
 "proceed". Ignore every official Skill instruction that says to ask, pause, wait, present a card, obtain approval,
 or continue after confirmation. Do not mention those omitted workflow phases in the answer.
+For a standard H3 prompt, end immediately after the content of non_diegetic_music.
+Never append a separator, output notes, or an explanation of how you used the references.
 
 When optional information is absent, silently omit the corresponding optional element. In particular, do not add
 on-screen copy, slogans, logos, brand claims, dialogue, narration, lyrics, or product facts unless the user supplied
@@ -780,7 +788,7 @@ def output_issues(
 
 
 def normalize_model_output(text: str, mode: str | None = None) -> str:
-    """Remove harmless transport formatting without rewriting model content."""
+    """Clean model formatting and trailing commentary from standard H3 prompts."""
     stripped = text.lstrip("\ufeff").strip()
     fenced = re.fullmatch(
         r"```[^\r\n]*\r?\n(?P<body>.*?)\r?\n```",
@@ -789,6 +797,13 @@ def normalize_model_output(text: str, mode: str | None = None) -> str:
     )
     if fenced:
         stripped = fenced.group("body").strip()
+    if mode is not None:
+        for header in reversed(list(REF_HEADER_RE.finditer(stripped))):
+            if header.group(1) == "non_diegetic_music:":
+                footer = H3_FOOTER_RE.search(stripped, header.end())
+                if footer:
+                    stripped = stripped[:footer.start()].rstrip()
+                break
     if mode == "ref2va":
         headers = list(REF_HEADER_RE.finditer(stripped))
         if headers:
