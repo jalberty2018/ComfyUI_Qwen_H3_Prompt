@@ -266,3 +266,21 @@ Enter the next action in the usual prompt box. Qwen can use the pose, camera and
 the previous clip's final frame. The optional input is excluded from H3 mode selection and reference
 numbering. Connect any images MiniMax should explicitly reference through the regular reference inputs.
 Leave Tail Frame disconnected to run the original prompt workflow.
+
+## Qwen H3 Chat (PrefixStream)
+
+Select **none** for ordinary chat, **auto** for skill routing, or a specific H3 skill to
+generate and revise video prompts. Enter a question and queue once per turn. The node
+displays the latest answer and outputs it alongside the selected skill and detected mode.
+The H3 generation controls, sampling, MTP and numbered reference inputs work as in the
+local prompt node.
+
+Connect the previous clip's final IMAGE to **Tail Frame** for continuity. Qwen uses its
+appearance, lighting and camera position as context. Only the separate reference sockets
+supply numbered assets for H3. Chat remembers questions and answers. Each turn uses the
+currently connected media, so keep a frame connected for follow-ups or replace it when
+moving to the next clip.
+
+Click **New conversation** to reset the chat. Each open node has a separate session.
+Reloading the workflow or restarting ComfyUI starts fresh. Up to 32 sessions are retained.
+API clients should reuse a unique `session_id` for follow-up questions.

@@ -465,6 +465,7 @@ class QwenH3Prompt(io.ComfyNode):
         mtp="auto",
         mtp_model="embedded",
         tail_frame=None,
+        session_id=None,
     ) -> io.NodeOutput:
         total_started = time.perf_counter()
         content = None
@@ -493,7 +494,8 @@ class QwenH3Prompt(io.ComfyNode):
                 videos,
                 video_sample_frames_per_sec,
             )
-            mode = resolve_h3_mode(h3_model_mode, len(images), len(videos))
+            plain_chat = session_id is not None and skill == "none"
+            mode = "chat" if plain_chat else resolve_h3_mode(h3_model_mode, len(images), len(videos))
             complete_silence = explicitly_requests_silence(prompt)
             model = _resolve_model(llm_model)
             projector = _resolve_model(vision_model)
@@ -590,6 +592,8 @@ class QwenH3Prompt(io.ComfyNode):
                     video_details,
                     mode,
                 )
+                if plain_chat:
+                    content[0] = text_content(prompt)
                 tail_context = _tail_frame_context(tail_frame)
                 content.extend(tail_context)
                 LOGGER.info(
@@ -630,10 +634,12 @@ class QwenH3Prompt(io.ComfyNode):
                     )
                 is_multishot = selected == MULTISHOT_SKILL
 
+                history = cls.conversations.get(session_id, []) if session_id is not None else []
                 messages = [
                     {
                         "role": "system",
-                        "content": system_prompt(
+                        "content": (additional_system_instructions.strip() or "You are a helpful assistant.")
+                        if plain_chat else system_prompt(
                             selected,
                             mode,
                             duration,
@@ -642,6 +648,7 @@ class QwenH3Prompt(io.ComfyNode):
                             additional_system_instructions=additional_system_instructions,
                         ),
                     },
+                    *history,
                     {"role": "user", "content": content},
                 ]
                 stage_started = time.perf_counter()
@@ -665,7 +672,7 @@ class QwenH3Prompt(io.ComfyNode):
                     time.perf_counter() - stage_started,
                 )
 
-                normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
+                normalized_result = (result if plain_chat or is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
                 if normalized_result != result:
                     LOGGER.info(
                         "[Qwen H3] Normalized H3 output"
@@ -681,9 +688,9 @@ class QwenH3Prompt(io.ComfyNode):
                         "camera-continuity sentences word-for-word wherever they apply. Remove JSON, Markdown, "
                         "headings, field labels, questions, workflow text, and all text outside the shot blocks. "
                     )
-                elif is_custom_skill(selected):
+                elif plain_chat or is_custom_skill(selected):
                     issues = ["The output is empty"] if not result.strip() else []
-                    repair_instruction = "Return the complete content requested by the selected Skill. "
+                    repair_instruction = "Answer the user directly. " if plain_chat else "Return the complete content requested by the selected Skill. "
                 else:
                     issues = output_issues(
                         result,
@@ -727,7 +734,7 @@ class QwenH3Prompt(io.ComfyNode):
                         _usage_summary(repair_usage),
                         time.perf_counter() - stage_started,
                     )
-                    normalized_result = (result if is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
+                    normalized_result = (result if plain_chat or is_custom_skill(selected) else normalize_model_output(result, None if is_multishot else mode))
                     if normalized_result != result:
                         LOGGER.info(
                             "[Qwen H3] Normalized H3 output from repaired output"
@@ -735,7 +742,7 @@ class QwenH3Prompt(io.ComfyNode):
                     result = normalized_result
                     if is_multishot:
                         remaining = multishot_output_issues(result, shot_count)
-                    elif is_custom_skill(selected):
+                    elif plain_chat or is_custom_skill(selected):
                         remaining = ["The output is empty"] if not result.strip() else []
                     else:
                         remaining = output_issues(
@@ -769,10 +776,22 @@ class QwenH3Prompt(io.ComfyNode):
                         "[Qwen H3] Model unload disabled; the bundled llama.cpp model will remain resident for reuse"
                     )
 
+                if session_id is not None:
+                    # Only the current turn's media describe the active clip and its numbered assets.
+                    cls.conversations.pop(session_id, None)
+                    cls.conversations[session_id] = [
+                        *history, {"role": "user", "content": prompt},
+                        {"role": "assistant", "content": result},
+                    ]
+                    if len(cls.conversations) > 32:
+                        del cls.conversations[next(iter(cls.conversations))]
+
             _success(
                 f"[Qwen H3] Execution completed successfully | skill={selected} | mode={mode} | "
                 f"total elapsed {time.perf_counter() - total_started:.2f} s"
             )
+            if session_id is not None:
+                return io.NodeOutput(result, selected, mode, ui={"answer": [result], "session_id": [session_id]})
             return io.NodeOutput(result, selected, mode)
         except Exception as error:
             content = None
@@ -807,9 +826,40 @@ class QwenH3PromptPrefixStream(QwenH3Prompt):
         return schema
 
 
+class QwenH3Chat(QwenH3PromptPrefixStream):
+    conversations = {}
+
+    @classmethod
+    def define_schema(cls):
+        schema = super().define_schema()
+        schema.node_id = "QwenH3Chat"
+        schema.display_name = "Qwen H3 Chat (PrefixStream)"
+        schema.description = "Chat with Qwen or refine an H3 prompt using conversation history and optional clip continuity."
+        schema.is_output_node = True
+        schema.inputs = [
+            io.Combo.Input("skill", options=["none", "auto", *SKILL_NAMES], default="none",
+                           tooltip="Choose none for plain chat, auto for routing, or an H3 skill."),
+            io.String.Input("question", multiline=True, default=""),
+            *schema.inputs[2:],
+            io.String.Input("session_id", default="", tooltip="Conversation identifier for API clients."),
+        ]
+        schema.outputs[0] = io.String.Output("answer")
+        return schema
+
+    @classmethod
+    def fingerprint_inputs(cls, **kwargs):
+        return float("nan")
+
+    @classmethod
+    def execute(cls, question, session_id, **kwargs):
+        if not session_id.strip():
+            raise ValueError("A session ID is required for chat.")
+        return super().execute(prompt=question, session_id=session_id, **kwargs)
+
+
 class QwenH3PromptExtension(ComfyExtension):
     async def get_node_list(self):
-        return [QwenH3Prompt, QwenH3PromptPrefixStream]
+        return [QwenH3Prompt, QwenH3PromptPrefixStream, QwenH3Chat]
 
 
 async def comfy_entrypoint() -> QwenH3PromptExtension:
